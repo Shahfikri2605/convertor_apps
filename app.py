@@ -32,6 +32,7 @@ import po_report_jb
 import ewallet
 import ss_sales_combine
 import staging_transfer
+import everrise_po_processor
 
 # Force Python to use the latest code in cs_giant_processor.py
 importlib.reload(cs_giant_processor)
@@ -79,7 +80,7 @@ def main_app_interface(authenticator, name, permissions):
         authenticator.logout('Logout', 'sidebar')
         st.divider()
         st.header("Settings")
-        mode = st.radio("Select Mode", ["Standard Extraction", "Invoice with QR (UUID)", "Maslee", "Aeon Invoice(UUID)", "Aeon Sales & Commission", "TFP/Global", "Urban (AI)", "Jaya Grocer (AI)", "iSetan (AI)","Kastam (AI)","Boost","Public Bank (PBB)","Data Cleaner (Excel)","Lazada Payout Combiner", "JB Sales Report","NTUC combiner","BGCP","Cold Storage / Giant (SG)","NTUC Batch PO Combiner","PO Report JB","E-Wallet(Combine)","SS Sales Combine","SK Transfer to Item Journal"], index=0)
+        mode = st.radio("Select Mode", ["Standard Extraction", "Invoice with QR (UUID)", "Maslee", "Aeon Invoice(UUID)", "Aeon Sales & Commission", "TFP/Global", "Urban (AI)", "Jaya Grocer (AI)", "iSetan (AI)","Kastam (AI)","Boost","Public Bank (PBB)","Data Cleaner (Excel)","Lazada Payout Combiner", "JB Sales Report","NTUC combiner","BGCP","Cold Storage / Giant (SG)","NTUC Batch PO Combiner","PO Report JB","E-Wallet(Combine)","SS Sales Combine","SK Transfer to Item Journal","Everrise PO"], index=0)
 
         st.markdown("---")
 
@@ -984,6 +985,81 @@ def main_app_interface(authenticator, name, permissions):
                             )
                         else:
                             st.warning("No valid data rows found in the selected sheets.")
+        elif mode == "Everrise PO":
+            st.info("ℹ️ Mode: Everrise Purchase Order PDF -> Excel (All_Combined format).")
+
+            nav_master_file = st.file_uploader(
+                "Optional: Upload NAV Item Master Excel (for NAV Item Code & NAV Description lookup via Barcode/GTIN)",
+                type=["xlsx", "xls"],
+                key="everrise_nav_master",
+            )
+
+            if "everrise_po_rows" not in st.session_state:
+                st.session_state.everrise_po_rows = []
+
+            if st.button("Extract Everrise PO", type="primary"):
+                if not uploaded_files:
+                    st.warning("Please upload at least one Everrise PO PDF file above.")
+                else:
+                    nav_lookup = {}
+                    if nav_master_file is not None:
+                        try:
+                            nav_lookup = everrise_po_processor.load_nav_item_master(nav_master_file.getvalue())
+                            st.caption(f"Loaded {len(nav_lookup):,} Barcode/GTIN mappings from `{nav_master_file.name}`.")
+                        except Exception as e:
+                            st.warning(f"Could not read NAV Item Master `{nav_master_file.name}`: {e}")
+
+                    progress_bar = st.progress(0)
+                    status_text = st.empty()
+                    extracted_rows = []
+
+                    for i, file_obj in enumerate(uploaded_files):
+                        status_text.text(f"Processing ({i+1}/{len(uploaded_files)}): {file_obj.name}...")
+                        try:
+                            rows = everrise_po_processor.process_everrise_po_pdf(
+                                file_obj.getvalue(),
+                                file_obj.name,
+                                nav_lookup=nav_lookup,
+                            )
+                            if rows:
+                                extracted_rows.extend(rows)
+                            else:
+                                st.warning(f"No line items found in {file_obj.name}")
+                        except Exception as e:
+                            st.error(f"Error processing {file_obj.name}: {e}")
+
+                        progress_bar.progress((i + 1) / len(uploaded_files))
+
+                    st.session_state.everrise_po_rows = extracted_rows
+                    status_text.text("✅ Extraction complete!")
+
+            if st.session_state.everrise_po_rows:
+                df_everrise = pd.DataFrame(st.session_state.everrise_po_rows)
+                st.success(f"✅ Extracted {len(df_everrise):,} line items across {df_everrise['PO Number'].nunique()} PO(s).")
+
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("POs", f"{df_everrise['PO Number'].nunique()}")
+                c2.metric("Line Items", f"{len(df_everrise):,}")
+                c3.metric("Total Quantity", f"{df_everrise['Quantity'].sum():,}")
+                c4.metric("Total Amount (RM)", f"{df_everrise['Total Amount'].sum():,.2f}")
+
+                st.subheader("Preview (All_Combined)")
+                st.dataframe(df_everrise, use_container_width=True)
+
+                col_dl, col_clr = st.columns([3, 1])
+                with col_dl:
+                    excel_bytes = everrise_po_processor.export_everrise_all_combined_excel(df_everrise)
+                    st.download_button(
+                        label="📥 Download Everrise PO Excel (All_Combined)",
+                        data=excel_bytes,
+                        file_name="Everrise_PO_All_Combined.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
+                with col_clr:
+                    if st.button("🗑️ Clear Everrise Data", use_container_width=True):
+                        st.session_state.everrise_po_rows = []
+                        st.rerun()
         else:
             st.info("ℹ️ Mode: Standard AI Extraction")
             
