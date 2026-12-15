@@ -144,15 +144,15 @@ def load_nav_item_master(excel_bytes_or_buffer):
 
 
 def _infer_location(po_number, header_text):
-    """Map Everrise PO number / header text to standard branch code (BTU, KCH, KK, etc.)."""
+    """Map Everrise PO/GRN number or header text to standard branch code (BTU, KCH, KK, etc.)."""
     po_upper = (po_number or "").upper()
     text_upper = (header_text or "").upper()
 
-    if po_upper.endswith("BTU") or "SDN BHD - BTU" in text_upper or "BINTULU" in text_upper:
+    if po_upper.endswith("BTU") or po_upper.startswith("BTU") or "SDN BHD - BTU" in text_upper or "BINTULU" in text_upper:
         return "BTU"
-    if po_upper.endswith("DC") or "SDN BHD - DC" in text_upper or "DELIVER TO DC" in text_upper:
+    if po_upper.endswith("DC") or po_upper.startswith("DC") or "SDN BHD - DC" in text_upper or "DELIVER TO DC" in text_upper:
         return "KCH"
-    if po_upper.endswith("IMG") or "IMAGO" in text_upper or "SDN BHD - KK" in text_upper or "KOTA KINABALU" in text_upper:
+    if po_upper.endswith("IMG") or po_upper.startswith(("IMG", "KK")) or "IMAGO" in text_upper or "SDN BHD - KK" in text_upper or "KOTA KINABALU" in text_upper:
         return "KK"
 
     m_branch = re.search(r"EVERRISE DEPARTMENTAL STORE SDN BHD\s*-\s*([A-Z0-9]+)", text_upper)
@@ -164,9 +164,9 @@ def _infer_location(po_number, header_text):
 
 
 def _extract_header_metadata(page_text):
-    """Extract PO Number, PO Date, Deliver Date, and Location from Everrise PO page text."""
+    """Extract PO/GRN Number, PO Date, Deliver Date, and Location from Everrise PDF page text."""
     po_number = ""
-    m_po = re.search(r"\b(HQ[A-Z]{2}\d+[A-Z0-9]*)\b", page_text)
+    m_po = re.search(r"\b(HQ[A-Z]{2}\d+[A-Z0-9]*|[A-Z]{2,5}GR\d+[A-Z0-9]*)\b", page_text)
     if m_po:
         po_number = m_po.group(1).strip()
     else:
@@ -178,11 +178,21 @@ def _extract_header_metadata(page_text):
     m_po_date = re.search(r"PO\s*Date\s*(\d{2}/\d{2}/\d{2,4})", page_text, re.IGNORECASE)
     if m_po_date:
         po_date = m_po_date.group(1).strip()
+    else:
+        m_grn_date = re.search(r"\bDate\s+(\d{2}/\d{2}/\d{2,4})\b", page_text, re.IGNORECASE)
+        if m_grn_date:
+            po_date = m_grn_date.group(1).strip()
 
     deliver_date = ""
     m_del_date = re.search(r"Deliver\s*(?:on|Date)?\s*(\d{2}/\d{2}/\d{2,4})", page_text, re.IGNORECASE)
     if m_del_date:
         deliver_date = m_del_date.group(1).strip()
+    else:
+        m_inv_date = re.search(r"Invoice\s*Date\s*(\d{2}/\d{2}/\d{2,4})", page_text, re.IGNORECASE)
+        if m_inv_date:
+            deliver_date = m_inv_date.group(1).strip()
+        elif po_date:
+            deliver_date = po_date
 
     location = _infer_location(po_number, page_text)
     return {
@@ -240,12 +250,21 @@ def _extract_rows_from_tables(page, meta, nav_lookup):
                 continue
 
             line_no = int(first_cell)
-            item_code, barcode = _parse_itemcode_barcode(cells[1])
-            desc = re.sub(r"\s+", " ", cells[2]).strip()
-            desc, packsize = _split_packsize_overflow(desc, cells[3])
 
-            # Locate Quantity cell dynamically (handles merged/shifted empty discount columns across pages)
-            tail_cells = cells[4:]
+            # GRN PDFs have Itemcode/Itemlink in col 1 and Barcode/Article No in col 2,
+            # whereas PO PDFs combine Itemcode and Barcode in col 1.
+            if len(cells) >= 10 and re.match(r"^\d{6,14}$", cells[2].strip()):
+                item_tokens = re.findall(r"\b\d{6,14}\b", cells[1])
+                item_code = item_tokens[0] if item_tokens else ""
+                barcode = cells[2].strip()
+                desc = re.sub(r"\s+", " ", cells[3]).strip()
+                desc, packsize = _split_packsize_overflow(desc, cells[4])
+                tail_cells = cells[5:]
+            else:
+                item_code, barcode = _parse_itemcode_barcode(cells[1])
+                desc = re.sub(r"\s+", " ", cells[2]).strip()
+                desc, packsize = _split_packsize_overflow(desc, cells[3])
+                tail_cells = cells[4:]
             qty_idx = None
             qty = 0
             for idx, c in enumerate(tail_cells):
