@@ -33,6 +33,7 @@ import ewallet
 import ss_sales_combine
 import staging_transfer
 import everrise_po_processor
+import ryans_po_processor
 
 # Force Python to use the latest code in cs_giant_processor.py
 importlib.reload(cs_giant_processor)
@@ -80,7 +81,7 @@ def main_app_interface(authenticator, name, permissions):
         authenticator.logout('Logout', 'sidebar')
         st.divider()
         st.header("Settings")
-        mode = st.radio("Select Mode", ["Standard Extraction", "Invoice with QR (UUID)", "Maslee", "Aeon Invoice(UUID)", "Aeon Sales & Commission", "TFP/Global", "Urban (AI)", "Jaya Grocer (AI)", "iSetan (AI)","Kastam (AI)","Boost","Public Bank (PBB)","Data Cleaner (Excel)","Lazada Payout Combiner", "JB Sales Report","NTUC combiner","BGCP","Cold Storage / Giant (SG)","NTUC Batch PO Combiner","PO Report JB","E-Wallet(Combine)","SS Sales Combine","SK Transfer to Item Journal","Everrise PO"], index=0)
+        mode = st.radio("Select Mode", ["Standard Extraction", "Invoice with QR (UUID)", "Maslee", "Aeon Invoice(UUID)", "Aeon Sales & Commission", "TFP/Global", "Urban (AI)", "Jaya Grocer (AI)", "iSetan (AI)","Kastam (AI)","Boost","Public Bank (PBB)","Data Cleaner (Excel)","Lazada Payout Combiner", "JB Sales Report","NTUC combiner","BGCP","Cold Storage / Giant (SG)","NTUC Batch PO Combiner","PO Report JB","E-Wallet(Combine)","SS Sales Combine","SK Transfer to Item Journal","Everrise PO","Ryan's Grocery PO"], index=0)
 
         st.markdown("---")
 
@@ -1059,6 +1060,66 @@ def main_app_interface(authenticator, name, permissions):
                 with col_clr:
                     if st.button("🗑️ Clear Everrise Data", use_container_width=True):
                         st.session_state.everrise_po_rows = []
+                        st.rerun()
+        elif mode == "Ryan's Grocery PO":
+            st.info("ℹ️ Mode: Ryan's Grocery Purchase Order PDF -> Excel.")
+
+            if "ryans_po_rows" not in st.session_state:
+                st.session_state.ryans_po_rows = []
+
+            if st.button("Extract Ryan's Grocery PO", type="primary"):
+                if not uploaded_files:
+                    st.warning("Please upload at least one Ryan's Grocery PO PDF file above.")
+                else:
+                    progress_bar = st.progress(0)
+                    status_text = st.empty()
+                    extracted_rows = []
+
+                    for i, file_obj in enumerate(uploaded_files):
+                        status_text.text(f"Processing ({i+1}/{len(uploaded_files)}): {file_obj.name}...")
+                        try:
+                            rows = ryans_po_processor.process_ryans_po_pdf(
+                                file_obj.getvalue(),
+                                file_obj.name,
+                            )
+                            if rows:
+                                extracted_rows.extend(rows)
+                            else:
+                                st.warning(f"No line items found in {file_obj.name}")
+                        except Exception as e:
+                            st.error(f"Error processing {file_obj.name}: {e}")
+
+                        progress_bar.progress((i + 1) / len(uploaded_files))
+
+                    st.session_state.ryans_po_rows = extracted_rows
+                    status_text.text("✅ Extraction complete!")
+
+            if st.session_state.ryans_po_rows:
+                df_ryans = pd.DataFrame(st.session_state.ryans_po_rows)
+                st.success(f"✅ Extracted {len(df_ryans):,} line items across {df_ryans['Purchase No'].nunique()} PO(s).")
+
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("POs", f"{df_ryans['Purchase No'].nunique()}")
+                c2.metric("Line Items", f"{len(df_ryans):,}")
+                c3.metric("Total Qty", f"{df_ryans['Qty'].sum():,}")
+                c4.metric("Total Amount", f"{df_ryans['Amount'].sum():,.2f}")
+
+                st.subheader("Preview (Ryan's Grocery PO)")
+                st.dataframe(df_ryans, use_container_width=True)
+
+                col_dl, col_clr = st.columns([3, 1])
+                with col_dl:
+                    excel_bytes = ryans_po_processor.export_ryans_po_excel(df_ryans)
+                    st.download_button(
+                        label="📥 Download Ryan's Grocery PO Excel",
+                        data=excel_bytes,
+                        file_name="Ryans_Grocery_PO.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
+                with col_clr:
+                    if st.button("🗑️ Clear Ryan's PO Data", use_container_width=True):
+                        st.session_state.ryans_po_rows = []
                         st.rerun()
         else:
             st.info("ℹ️ Mode: Standard AI Extraction")
